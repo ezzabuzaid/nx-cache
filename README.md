@@ -29,7 +29,21 @@ The consumers stack makes two remotecache tokens for each consumer repository: a
 
 Only the `main` branch can use the `nx-cache` environment. A job that sets `environment: nx-cache` writes to the cache; every other job reads.
 
+The consumers stack also makes one read-only remotecache token for each reader machine in `local.readers` of [consumers.tf](./infra/src/environments/consumers/consumers.tf). The token id is `reader-<name>`. No repository holds a reader token, so you can remove the access of one machine and keep the access of all other machines. To get the token, run `tofu output -json reader_tokens` in the consumers stack on that machine. Keep the token in the keychain of the machine, never in a file.
+
+On the reader machine, give Nx the URL and the token as `NX_SELF_HOSTED_REMOTE_CACHE_SERVER` and `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`, and only while `GET <url>/ready` answers: Nx 24 stops the whole run when a read from the remote cache fails, so a server that is down must mean no cache, not a failed run.
+
 Both states are encrypted and committed to git, at `infra/src/terraform.tfstate` and `infra/src/consumers.tfstate`.
+
+### Apply the consumers stack again
+
+To apply the consumers stack again without a deploy, start a new Consumers run:
+
+```sh
+gh workflow run consumers.yml -R ezzabuzaid/nx-cache --ref main
+```
+
+Do not rerun an old run. A rerun keeps the commit of its first attempt, and zukhruf's `tofu-apply` stops a run when its commit is not the head of `main` (zukhruf #6727). Before zukhruf added this check, a rerun of run 46443662888 planned from an old state: it tried to create again what existed, got 409 on each variable and token, and left four branch policies outside any state.
 
 ## Deploy it for another owner
 
