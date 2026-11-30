@@ -1,0 +1,14 @@
+# zizmor (https://docs.zizmor.sh) audits the workflows in CI. Each entry
+# here is a choice, with its reason.
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        # Tags and @main, as zukhruf's actions are called, not commit hashes.
+        '*': ref-pin
+  dangerous-triggers:
+    ignore:
+      # Each runs only after a successful run of the workflow before it on
+      # main, and checks out main, never the code of the run that triggered it.
+      - deploy.yml
+      - consumers.yml

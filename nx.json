@@ -44,6 +44,7 @@
     },
     "@zukhruf/nx/lint",
     "@zukhruf/nx/format",
+    "@zukhruf/nx/opentofu",
     "@zukhruf/nx/test"
   ],
   "targetDefaults": {

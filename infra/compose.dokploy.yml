@@ -1,0 +1,52 @@
+# nx-cache Dokploy compose template (raw), production only: the remotecache
+# server (https://remotecache.dev), an Nx remote cache.
+#
+# The repo owns this compose. OpenTofu stores it in Dokploy with its env, the
+# env map of module "stack" in infra/src/environments/production/main.tf. Do
+# not edit them in the Dokploy panel. Dokploy writes the env to .env next to
+# the compose: remotecache reads every key of it through env_file, and each
+# placeholder must be a key of it (the module refuses a plan otherwise). Write
+# a literal dollar sign as $$.
+#
+# The image is the public upstream image, pinned by the digest of its 3.3.0
+# index (linux/amd64 and linux/arm64). To update it, read the digest of the new
+# tag from GHCR and replace both the tag and the digest.
+
+services:
+  remotecache:
+    image: ghcr.io/thilak-rao/remotecache:3.3.0@sha256:0c1aae26f9b6fdc67fc10df679f58859ab2259968f48fe371f18f4090efeb88c
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+    env_file: .env
+    # One volume holds the cache entries and the token database, so both
+    # survive a redeploy. The entrypoint gives both folders to the bun user.
+    environment:
+      CACHE_DIR: /app/data/cache
+      TOKENS_DB_PATH: /app/data/tokens.sqlite
+    volumes:
+      - data:/app/data
+    networks:
+      dokploy-network: {}
+    labels:
+      - 'traefik.enable=true'
+      - 'traefik.docker.network=dokploy-network'
+      - 'traefik.http.routers.nx-cache-web.rule=Host(`${PUBLIC_HOST}`)'
+      - 'traefik.http.routers.nx-cache-web.entrypoints=web'
+      - 'traefik.http.routers.nx-cache-web.middlewares=redirect-to-https@file'
+      - 'traefik.http.routers.nx-cache-web.service=nx-cache'
+      - 'traefik.http.routers.nx-cache-websecure.rule=Host(`${PUBLIC_HOST}`)'
+      - 'traefik.http.routers.nx-cache-websecure.entrypoints=websecure'
+      - 'traefik.http.routers.nx-cache-websecure.tls.certresolver=letsencrypt'
+      - 'traefik.http.routers.nx-cache-websecure.service=nx-cache'
+      - 'traefik.http.services.nx-cache.loadbalancer.server.port=3000'
+
+networks:
+  dokploy-network:
+    external: true
+
+volumes:
+  data: {}
