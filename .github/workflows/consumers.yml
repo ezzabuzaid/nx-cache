@@ -4,10 +4,10 @@
 # the deploy committed: a workflow_run checks out main as it is when the run
 # starts.
 #
-# To apply again without a deploy, start a new run (workflow_dispatch), never
-# a rerun: a rerun checks out the commit of its first attempt, whose state is
-# older than the state that attempt committed, so it creates again what
-# exists (run 46443662888, attempt 2).
+# To apply again without a deploy, start a new run (workflow_dispatch): a
+# rerun keeps the commit of its first attempt, and tofu-apply stops a run
+# whose commit is not main's head (zukhruf #6727). Before that guard, the
+# rerun of run 46443662888 created again what existed.
 name: Consumers
 
 on:
