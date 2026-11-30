@@ -1,0 +1,123 @@
+# Ships every green commit on main, in order: the infra stack, then the
+# rollout. Nothing here is run by hand: a push to main drives CI, and CI's
+# success drives this. The consumers workflow runs after it.
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+# One rollout at a time: each run waits its turn and is never cancelled.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+  queue: max
+
+permissions:
+  # affected-range reads this workflow's runs to find the last successful deploy.
+  actions: read
+  contents: read
+
+# The deploy restores the npm cache that CI wrote and never writes one.
+cache-mode: read
+
+env:
+  # Every setup runs under production (ADR 0016 of @zukhruf/nx).
+  NODE_ENV: production
+  # npm omits devDependencies under NODE_ENV=production; the deploy needs them.
+  npm_config_include: dev
+  SHA: ${{ github.event.workflow_run.head_sha }}
+
+jobs:
+  gate:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    outputs:
+      current: ${{ steps.tested.outputs.current }}
+      infra: ${{ steps.infra.outputs.affected }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Ship only the commit CI tested
+        id: tested
+        uses: JanuaryLabs/zukhruf/.github/actions/tested-commit@main
+
+      # A green run that shipped nothing would become affected-range's base and drop the changes it skipped.
+      - name: Cancel a run that main moved past
+        if: steps.tested.outputs.current == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh run cancel "$RUN_ID"
+
+      - name: Set up the workspace
+        if: steps.tested.outputs.current == 'true'
+        uses: JanuaryLabs/zukhruf/.github/actions/setup-workspace@main
+
+      # The base is the last successful deploy, so a change whose rollout
+      # failed stays affected until a rollout succeeds. Before the first
+      # deploy, everything counts as changed.
+      - name: Find what changed since the last deploy
+        if: steps.tested.outputs.current == 'true'
+        uses: JanuaryLabs/zukhruf/.github/actions/affected-range@main
+        with:
+          workflow-id: deploy.yml
+          last-successful-event: workflow_run
+
+      - name: Find whether the stack changed
+        if: steps.tested.outputs.current == 'true'
+        id: infra
+        uses: JanuaryLabs/zukhruf/.github/actions/affected-projects@main
+        with:
+          projects: '@nx-cache/infra'
+
+  # The image is the upstream remotecache image, pinned by digest in the
+  # compose, so the stack is the whole release.
+  infra:
+    needs: gate
+    if: needs.gate.outputs.current == 'true'
+    permissions:
+      contents: write
+    uses: JanuaryLabs/zukhruf/.github/workflows/tofu-apply.yml@main
+    with:
+      stack: infra
+      environment: production
+      state_file: infra/src/terraform.tfstate
+    secrets:
+      TF_ENCRYPTION_PASSPHRASE: ${{ secrets.TF_ENCRYPTION_PASSPHRASE }}
+      DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+
+  # Dokploy runs a stored compose only on compose.deploy, so a rollout follows
+  # an apply that changed the stack, and any infra change since the last
+  # successful deploy (a retry of a failed rollout).
+  release:
+    needs: [gate, infra]
+    if: needs.infra.outputs.changed == 'true' || needs.gate.outputs.infra == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      # Queues the rollout through the Dokploy API and waits until Dokploy
+      # reports the deployment done.
+      - name: Roll out the compose
+        uses: JanuaryLabs/zukhruf/.github/actions/dokploy-deploy@main
+        with:
+          api-url: ${{ fromJSON(needs.infra.outputs.outputs).dokploy_api }}
+          api-key: ${{ secrets.DOKPLOY_API_KEY }}
+          compose-id: ${{ fromJSON(needs.infra.outputs.outputs).compose_id }}
+
+      # /ready answers 200 once the token database and the cache folder work,
+      # over the Let's Encrypt certificate that Nx's client checks.
+      - name: Wait until remotecache answers
+        uses: JanuaryLabs/zukhruf/.github/actions/wait-for-health@main
+        with:
+          url: https://${{ fromJSON(needs.infra.outputs.outputs).host }}/ready

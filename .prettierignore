@@ -6,3 +6,7 @@ out-tsc
 package-lock.json
 *.tsbuildinfo
 .sdk-it
+.terraform
+tfplan
+infra/src/terraform.tfstate
+infra/src/consumers.tfstate

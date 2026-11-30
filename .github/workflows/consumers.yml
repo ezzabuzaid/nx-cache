@@ -1,0 +1,39 @@
+# Gives each consumer repository its cache tokens, after every successful
+# deploy. It is a workflow of its own because the tokens need the server
+# rolled out, and because its checkout must hold the production state that
+# the deploy committed: a workflow_run checks out main as it is when the run
+# starts.
+name: Consumers
+
+on:
+  workflow_run:
+    workflows: [Deploy]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: consumers
+  cancel-in-progress: false
+  queue: max
+
+permissions:
+  contents: read
+
+jobs:
+  tokens:
+    if: github.event.workflow_run.conclusion == 'success'
+    permissions:
+      contents: write
+    uses: JanuaryLabs/zukhruf/.github/workflows/tofu-apply.yml@main
+    with:
+      stack: infra
+      environment: consumers
+      state_file: infra/src/consumers.tfstate
+    secrets:
+      TF_ENCRYPTION_PASSPHRASE: ${{ secrets.TF_ENCRYPTION_PASSPHRASE }}
+      # tofu-apply requires it; the consumers stack does not call Dokploy.
+      DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+      # API_DATA_IS_SENSITIVE marks the token responses of the restapi provider
+      # sensitive, so no plan prints a token.
+      TF_ENV: >-
+        {"TF_VAR_github_tokens": ${{ toJSON(secrets.GH_OWNER_TOKENS) }}, "API_DATA_IS_SENSITIVE": "true"}
