@@ -1,5 +1,6 @@
-# One remotecache token per repository and permission. The server has no
-# update, so a change of id or permission makes a new token.
+# One remotecache token per repository and permission, and one read-only token
+# per reader machine (consumers.tf). The server has no update, so a change of
+# id or permission makes a new token.
 resource "restapi_object" "token" {
   for_each = local.tokens
 
