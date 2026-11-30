@@ -18,16 +18,30 @@ locals {
 
   owners = toset([for consumer in values(local.consumers) : consumer.owner])
 
+  # The machines that only read the cache, such as a developer's Mac whose
+  # agent shells read it (zukhruf #6679). Each gets a read-only token of its
+  # own, which no repository holds, so one machine can lose its access alone.
+  readers = [
+    "ezzabuzaid-mac",
+  ]
+
   # Only the main branch writes (the environment below); every other run
   # reads. A token id is part of the delete path, so it has no slash.
-  tokens = merge([
+  consumer_tokens = merge([
     for full_name, consumer in local.consumers : {
       for permission in ["full", "readonly"] : "${full_name}:${permission}" => {
         id         = "${consumer.owner}-${consumer.name}-${permission}"
-        owner      = consumer.owner
-        repository = consumer.name
         permission = permission
       }
     }
   ]...)
+
+  reader_tokens = {
+    for reader in local.readers : "reader:${reader}" => {
+      id         = "reader-${reader}"
+      permission = "readonly"
+    }
+  }
+
+  tokens = merge(local.consumer_tokens, local.reader_tokens)
 }
