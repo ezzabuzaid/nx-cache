@@ -35,7 +35,10 @@ jobs:
       READER: ${{ inputs.reader }}
       RECIPIENT: ${{ inputs.recipient }}
     steps:
+      # No git credentials stay in the checkout: the job uploads an artifact (zizmor).
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: opentofu/setup-opentofu@v2
         with:
