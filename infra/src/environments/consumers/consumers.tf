@@ -18,11 +18,12 @@ locals {
 
   owners = toset([for consumer in values(local.consumers) : consumer.owner])
 
-  # The machines that only read the cache, such as a developer's Mac whose
+  # The machines that only read the cache, such as a developer machine whose
   # agent shells read it (zukhruf #6679). Each gets a read-only token of its
   # own, which no repository holds, so one machine can lose its access alone.
   readers = [
     "ezzabuzaid-mac",
+    "devbox",
   ]
 
   # Only the main branch writes (the environment below); every other run
