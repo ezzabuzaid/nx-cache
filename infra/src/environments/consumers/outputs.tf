@@ -4,8 +4,10 @@ output "cache_url" {
 }
 
 # Read on the machine itself with `tofu output -json reader_tokens`, and keep
-# the token in an owner-only file there (~/.config/nx-cache-local/remote-cache.env,
-# mode 600), the same on macOS and Linux; never in a repository.
+# the token in that machine's own secret store: the macOS Keychain (service
+# nx-cache-local), or on Linux a systemd encrypted credential
+# nx-cache-local.<account> in ~/.config/credstore.encrypted; never in a plain
+# file or a repository.
 output "reader_tokens" {
   description = "The read-only token of each machine in local.readers."
   value       = { for reader in local.readers : reader => local.token_values["reader:${reader}"] }
