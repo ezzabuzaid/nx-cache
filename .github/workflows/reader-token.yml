@@ -1,0 +1,68 @@
+# Hands one reader machine its read-only cache token with no plain copy anywhere.
+# The token lives only in the committed encrypted consumers state, and its
+# passphrase only in this repository's secrets, so this run reads it here,
+# encrypts it to the machine's age public key, and uploads the ciphertext as an
+# artifact that expires after a day. On the machine, the private key that only it
+# holds (on devbox a TPM-sealed systemd credential) decrypts it straight into the
+# machine's own secret store (README, "The consumers stack").
+#
+#   gh workflow run reader-token.yml -R ezzabuzaid/nx-cache -f reader=devbox -f recipient=age1…
+name: Reader token
+
+on:
+  workflow_dispatch:
+    inputs:
+      reader:
+        description: A machine in local.readers of consumers.tf.
+        required: true
+        type: string
+      recipient:
+        description: That machine's age public key (age1…).
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  token:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/src/environments/consumers
+    env:
+      TF_VAR_tf_encryption_passphrase: ${{ secrets.TF_ENCRYPTION_PASSPHRASE }}
+      READER: ${{ inputs.reader }}
+      RECIPIENT: ${{ inputs.recipient }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_wrapper: false
+
+      - name: Install age
+        working-directory: ${{ github.workspace }}
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq age
+
+      - name: Encrypt the reader's token to its key
+        run: |
+          : "${TF_VAR_tf_encryption_passphrase:?TF_ENCRYPTION_PASSPHRASE secret missing}"
+          [[ $RECIPIENT =~ ^age1[0-9a-z]+$ ]] || { echo 'recipient is not an age public key' >&2; exit 1; }
+          tofu init -input=false > /dev/null
+          token=$(tofu output -json reader_tokens | jq -er --arg reader "$READER" '.[$reader]') || {
+            echo "no reader token for $READER: add it to local.readers in consumers.tf first" >&2
+            exit 1
+          }
+          echo "::add-mask::$token"
+          server=$(tofu output -raw cache_url)
+          jq -n --arg server "$server" --arg token "$token" \
+            '{NX_SELF_HOSTED_REMOTE_CACHE_SERVER: $server, NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: $token}' |
+            age -r "$RECIPIENT" -o "$RUNNER_TEMP/reader-token.age"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: reader-token-${{ inputs.reader }}
+          path: ${{ runner.temp }}/reader-token.age
+          retention-days: 1
+          if-no-files-found: error
